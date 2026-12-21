@@ -13,6 +13,25 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Prepare source directory (auto-unzip if needed)
+        id: src
+        run: |
+          if [ -f "settings.gradle.kts" ]; then
+            echo "dir=." >> "$GITHUB_OUTPUT"
+          else
+            ZIP_FILE=$(ls -t *.zip 2>/dev/null | head -n 1)
+            if [ -z "$ZIP_FILE" ]; then
+              echo "ERROR: Neither settings.gradle.kts nor any .zip found in repo root!" >&2
+              exit 1
+            fi
+            echo "Unzipping: $ZIP_FILE"
+            rm -rf build_src && mkdir -p build_src
+            unzip -q "$ZIP_FILE" -d build_src
+            PROJ_DIR=$(dirname "$(find build_src -name settings.gradle.kts | head -n 1)")
+            echo "Project dir: $PROJ_DIR"
+            echo "dir=$PROJ_DIR" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Set up JDK 17
         uses: actions/setup-java@v4
         with:
@@ -22,7 +41,6 @@ jobs:
       - name: Install Android SDK, NDK, CMake & Ninja
         run: |
           SDK_DIR="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
-          echo "Using Android SDK at: $SDK_DIR"
           sudo apt-get update -qq && sudo apt-get install -y -qq ninja-build > /dev/null
           yes | "$SDK_DIR/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
           "$SDK_DIR/cmdline-tools/latest/bin/sdkmanager" "platforms;android-34" "build-tools;34.0.0" "ndk;27.0.12077973" "cmake;3.22.1"
@@ -30,6 +48,7 @@ jobs:
           echo "$SDK_DIR/cmake/3.22.1/bin" >> "$GITHUB_PATH"
 
       - name: Build Zinnia Native Libraries
+        working-directory: ${{ steps.src.outputs.dir }}
         run: bash scripts/build-zinnia-android.sh
 
       - name: Setup Gradle 8.7
@@ -38,11 +57,12 @@ jobs:
           gradle-version: '8.7'
 
       - name: Build Debug APK
+        working-directory: ${{ steps.src.outputs.dir }}
         run: gradle assembleDebug --no-daemon
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4
         with:
           name: zhixue-floating-assistant-debug-apk
-          path: app/build/outputs/apk/debug/app-debug.apk
+          path: ${{ steps.src.outputs.dir }}/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
